@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Puzzler — Turn Any Picture Into a Jigsaw</title>
+<meta name="description" content="Turn any picture into a jigsaw puzzle with 8 to 1,000 pieces.">
+<meta name="theme-color" content="#1f2d26">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Puzzler">
+<style>
+  :root { --bg:#1f2d26; --ink:#1d2330; --muted:#6b7280; --accent:#2f7be5; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:var(--bg);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink);
+    overscroll-behavior:none; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+  input { user-select:text; }
+  canvas { display:block; touch-action:none; }
+
+  /* ---------- Setup screen ---------- */
+  #setup { position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center;
+    padding:16px; background:radial-gradient(circle at 30% 20%,#2f5143,#121c18); }
+  .card { background:#fff; border-radius:18px; box-shadow:0 24px 70px rgba(0,0,0,.45);
+    padding:28px; width:min(540px,100%); max-height:100%; overflow:auto; }
+  h1 { margin:0 0 4px; font-size:28px; }
+  .sub { margin:0 0 20px; color:var(--muted); }
+  #drop { height:230px; border:2px dashed #cbd5e1; border-radius:14px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; text-align:center; color:var(--muted);
+    background:#f8fafc center/contain no-repeat; transition:border-color .15s, background-color .15s; }
+  #drop.over { border-color:var(--accent); background-color:#eaf2ff; }
+  #drop.has span { display:none; }
+  #drop span b { color:var(--accent); }
+  .label { display:block; margin:22px 0 8px; font-weight:600; }
+  .count { display:flex; align-items:center; gap:12px; }
+  .count input[type=range] { flex:1; accent-color:var(--accent); }
+  .count input[type=number] { width:90px; padding:7px 8px; font-size:16px; border:1px solid #cbd5e1; border-radius:8px; }
+  .presets { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+  .presets button { border:1px solid #cbd5e1; background:#fff; border-radius:999px; padding:5px 12px;
+    cursor:pointer; font-size:14px; }
+  .presets button:hover { border-color:var(--accent); color:var(--accent); }
+  .info { margin-top:12px; font-size:14px; color:var(--muted); min-height:20px; }
+  #start { margin-top:22px; width:100%; padding:14px; font-size:17px; font-weight:600; border:0;
+    border-radius:12px; background:var(--accent); color:#fff; cursor:pointer; }
+  #start:disabled { background:#a7b4c6; cursor:not-allowed; }
+
+  /* ---------- In-game HUD ---------- */
+  #hud { position:fixed; top:0; left:0; right:0; z-index:5; display:none; flex-wrap:wrap; align-items:center;
+    gap:8px; padding:8px 12px; background:rgba(0,0,0,.5); color:#fff; backdrop-filter:blur(4px); }
+  #hud button { background:rgba(255,255,255,.12); color:#fff; border:1px solid rgba(255,255,255,.22);
+    border-radius:8px; padding:6px 11px; font-size:14px; cursor:pointer; }
+  #hud button:hover { background:rgba(255,255,255,.22); }
+  #hud button.on { background:var(--accent); border-color:var(--accent); }
+  #stats { margin-left:auto; font-variant-numeric:tabular-nums; font-size:14px; white-space:nowrap; }
+  #preview { position:fixed; right:12px; bottom:12px; z-index:5; display:none; max-width:30vw; max-height:30vh;
+    border:3px solid #fff; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+  #hint { position:fixed; left:12px; bottom:10px; z-index:4; display:none; color:rgba(255,255,255,.55); font-size:13px; }
+
+  /* ---------- Background colour menu ---------- */
+  #bgMenu { position:fixed; z-index:6; display:none; background:#fff; color:var(--ink); border-radius:12px;
+    padding:12px; box-shadow:0 10px 30px rgba(0,0,0,.45); width:228px; }
+  .bgTitle { font-weight:600; font-size:14px; margin-bottom:8px; }
+  #swatches { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; }
+  #swatches button { width:36px; height:36px; border-radius:50%; border:2px solid rgba(0,0,0,.15); cursor:pointer; padding:0; }
+  #swatches button.on { outline:3px solid var(--accent); outline-offset:2px; }
+  .bgCustom { display:flex; align-items:center; justify-content:space-between; margin-top:12px; font-size:14px; }
+  .bgCustom input { width:44px; height:32px; border:0; padding:0; background:none; cursor:pointer; }
+
+  /* ---------- Phones ---------- */
+  #hud { padding-top:max(8px, env(safe-area-inset-top)); padding-left:max(12px, env(safe-area-inset-left));
+    padding-right:max(12px, env(safe-area-inset-right)); }
+  #hint { bottom:max(10px, env(safe-area-inset-bottom)); }
+  @media (max-width: 640px) {
+    .card { padding:20px; }
+    h1 { font-size:24px; }
+    #drop { height:180px; }
+    #hud { gap:6px; padding-bottom:6px; }
+    #hud button { padding:6px 8px; font-size:13px; }
+    #stats { width:100%; margin-left:0; font-size:13px; }
+    #hint { display:none !important; }
+    #preview { max-width:45vw; }
+  }
+
+  /* ---------- Overlays ---------- */
+  .overlay { position:fixed; inset:0; z-index:30; display:none; align-items:center; justify-content:center;
+    background:rgba(0,0,0,.55); }
+  .overlay .card { text-align:center; }
+  .overlay button { margin:16px 6px 0; padding:10px 18px; font-size:15px; border-radius:10px; cursor:pointer;
+    border:0; background:var(--accent); color:#fff; }
+  .overlay button.ghost { background:#e5e7eb; color:var(--ink); }
+  #busy .card { font-size:18px; font-weight:600; }
+</style>
+</head>
+<body>
+
+<div id="setup">
+  <div class="card">
+    <h1>🧩 Puzzler</h1>
+    <p class="sub">Turn any picture into a jigsaw puzzle.</p>
+
+    <div id="drop" tabindex="0">
+      <span><b>Tap or click to choose a picture</b><br>or drag &amp; drop / paste one here</span>
+    </div>
+    <input type="file" id="file" accept="image/*" hidden>
+
+    <span class="label">How many pieces? (8 – 1,000)</span>
+    <div class="count">
+      <input type="range" id="slider" min="0" max="1000" step="1">
+      <input type="number" id="num" min="8" max="1000" step="1">
+    </div>
+    <div class="presets" id="presets"></div>
+    <div class="info" id="info"></div>
+
+    <button id="start" disabled>Choose a picture first</button>
+  </div>
+</div>
+
+<div id="hud">
+  <button id="bNew" title="Pick a new picture">New</button>
+  <button id="bRestart" title="Re-shuffle this puzzle">Restart</button>
+  <button id="bFit" title="Zoom to see everything">Fit view</button>
+  <button id="bGhost" title="Show a faint image on the board">Ghost</button>
+  <button id="bPreview" title="Show the full picture">Preview</button>
+  <button id="bSound" class="on" title="Snap sound">Sound</button>
+  <button id="bBg" title="Change the background colour">Background</button>
+  <span id="stats"></span>
+</div>
+<div id="bgMenu">
+  <div class="bgTitle">Background colour</div>
+  <div id="swatches"></div>
+  <label class="bgCustom">Pick any colour <input type="color" id="bgPick"></label>
+</div>
+<img id="preview" alt="Puzzle preview">
+<div id="hint">Drag pieces · Drag empty space to pan · Scroll / pinch to zoom</div>
+<canvas id="cv"></canvas>
+
+<div class="overlay" id="busy"><div class="card">Cutting pieces…</div></div>
+<div class="overlay" id="win"><div class="card">
+  <h1>🎉 Solved!</h1>
+  <p class="sub" id="winText"></p>
+  <button id="wNew">New puzzle</button><button id="wClose" class="ghost">Admire it</button>
+</div></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const MIN_PIECES = 8, MAX_PIECES = 1000;
+
+/* =====================================================================
+   SETUP SCREEN
+   ===================================================================== */
+let img = null, imgURL = null, target = 100, grid = null;
+
+// Slider uses a log scale so small and large counts are both easy to pick.
+const sliderToCount = v => Math.round(MIN_PIECES * Math.pow(MAX_PIECES / MIN_PIECES, v / 1000));
+const countToSlider = n => Math.round(1000 * Math.log(n / MIN_PIECES) / Math.log(MAX_PIECES / MIN_PIECES));
+
+// Find columns × rows close to the requested count with near-square pieces.
+function bestGrid(n, aspect) {
+  let best = null;
+  for (let c = 2; c <= 250; c++) {
+    for (let r = 2; r <= 250; r++) {
+      const p = c * r;
+      if (p > MAX_PIECES) break;
+      if (p < MIN_PIECES) continue;
+      const shape = Math.abs(Math.log(aspect * r / c)); // 0 = square pieces
+      if (shape > Math.log(2.1)) continue;
+      const score = 8 * Math.abs(p - n) / n + shape;
+      if (!best || score < best.score) best = { cols: c, rows: r, score };
+    }
+  }
+  return best || { cols: 4, rows: 2 };
+}
+
+function setTarget(n) {
+  n = Math.max(MIN_PIECES, Math.min(MAX_PIECES, Math.round(Number(n) || MIN_PIECES)));
+  target = n;
+  $('slider').value = countToSlider(n);
+  $('num').value = n;
+  updateInfo();
+}
+
+function updateInfo() {
+  const aspect = img ? img.naturalWidth / img.naturalHeight : 1;
+  grid = bestGrid(target, aspect);
+  const total = grid.cols * grid.rows;
+  $('info').textContent = `${grid.cols} × ${grid.rows} grid = ${total} pieces` +
+    (total !== target ? ` (closest fit for this picture's shape)` : '') +
+    (img ? '' : ' · final grid adjusts to your picture');
+  $('start').disabled = !img;
+  $('start').textContent = img ? `Make my ${total}-piece puzzle` : 'Choose a picture first';
+}
+
+function loadFile(file) {
+  if (!file || !/^image\//.test(file.type)) { alert('Please choose an image file (JPG, PNG, GIF, WebP…).'); return; }
+  const url = URL.createObjectURL(file);
+  const im = new Image();
+  im.onload = () => {
+    if (imgURL) URL.revokeObjectURL(imgURL);
+    img = im; imgURL = url;
+    $('drop').style.backgroundImage = `url("${url}")`;
+    $('drop').classList.add('has');
+    $('preview').src = url;
+    updateInfo();
+  };
+  im.onerror = () => { URL.revokeObjectURL(url); alert("Sorry, that picture couldn't be opened."); };
+  im.src = url;
+}
+
+[8, 24, 48, 100, 250, 500, 750, 1000].forEach(n => {
+  const b = document.createElement('button');
+  b.textContent = n.toLocaleString();
+  b.onclick = () => setTarget(n);
+  $('presets').appendChild(b);
+});
+$('slider').oninput = e => setTarget(sliderToCount(+e.target.value));
+$('num').onchange = e => setTarget(e.target.value);
+$('drop').onclick = () => $('file').click();
+$('drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') $('file').click(); };
+$('file').onchange = e => loadFile(e.target.files[0]);
+['dragenter', 'dragover'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
+$('drop').addEventListener('drop', e => loadFile(e.dataTransfer.files[0]));
+window.addEventListener('paste', e => {
+  if ($('setup').style.display === 'none') return;
+  const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+  if (item) loadFile(item.getAsFile());
+});
+$('start').onclick = () => startPuzzle();
+setTarget(100);
+
+/* =====================================================================
+   PUZZLE CONSTRUCTION
+   ===================================================================== */
+const cv = $('cv'), ctx = cv.getContext('2d');
+const hitCtx = document.createElement('canvas').getContext('2d');
+let pieces = [], cells = [], groups = [];
+let cols, rows, boardW, boardH, pw, ph, pad, bw, bh, boardCanvas;
+let zoom = 1, panX = 0, panY = 0, minZoom = 0.05, maxZoom = 8;
+let ghost = false, sound = true, startTime = 0, solved = false, timerId = null;
+
+// Classic tab outline as cubic-bezier points (u along edge 0..1, v sideways).
+const TAB = [[0,0],[.35,0],[.45,.03],[.40,.10],[.33,.20],[.38,.30],[.50,.30],
+             [.62,.30],[.67,.20],[.60,.10],[.55,.03],[.65,0],[1,0]];
+
+// Build one shared edge (absolute board coords). s = 0 flat, ±1 tab side.
+function makeEdge(ax, ay, bx, by, nx, ny, s, tabSize) {
+  if (!s) return [[ax, ay], [ax, ay], [bx, by], [bx, by]];
+  const shift = (Math.random() - 0.5) * 0.10;
+  const width = 0.9 + Math.random() * 0.2;
+  const height = (0.85 + Math.random() * 0.25) * s * tabSize;
+  return TAB.map(([u, v], i) => {
+    const uu = (i === 0 || i === TAB.length - 1) ? u : 0.5 + (u - 0.5) * width + shift;
+    return [ax + (bx - ax) * uu + nx * v * height, ay + (by - ay) * uu + ny * v * height];
+  });
+}
+
+function buildPath(edgeList, ox, oy) {
+  const path = new Path2D();
+  path.moveTo(edgeList[0][0][0] - ox, edgeList[0][0][1] - oy);
+  for (const e of edgeList)
+    for (let i = 1; i < e.length; i += 3)
+      path.bezierCurveTo(e[i][0] - ox, e[i][1] - oy, e[i + 1][0] - ox, e[i + 1][1] - oy, e[i + 2][0] - ox, e[i + 2][1] - oy);
+  path.closePath();
+  return path;
+}
+
+function startPuzzle() {
+  $('busy').style.display = 'flex';
+  setTimeout(() => { // let the "Cutting pieces…" message paint first
+    try { buildPuzzle(); }
+    catch (err) { console.error(err); alert('Something went wrong building the puzzle. Try fewer pieces or a smaller picture.'); }
+    $('busy').style.display = 'none';
+  }, 30);
+}
+
+function buildPuzzle() {
+  cols = grid.cols; rows = grid.rows;
+  const aspect = img.naturalWidth / img.naturalHeight;
+  if (aspect >= 1) { boardW = Math.max(1000, cols * 56); boardH = boardW / aspect; }
+  else { boardH = Math.max(1000, rows * 56); boardW = boardH * aspect; }
+  pw = boardW / cols; ph = boardH / rows;
+  const tabSize = Math.min(pw, ph);
+  pad = tabSize * 0.34;
+  bw = pw + 2 * pad; bh = ph + 2 * pad;
+
+  // Render resolution: sharp on hi-dpi screens, but capped for memory and source detail.
+  let res = Math.min(2, window.devicePixelRatio || 1, Math.max(0.5, img.naturalWidth / boardW));
+  const isPhone = matchMedia('(pointer: coarse)').matches;
+  res = Math.min(res, Math.sqrt((isPhone ? 4e6 : 6e6) / (boardW * boardH))); // phones have less memory
+
+  boardCanvas = document.createElement('canvas');
+  boardCanvas.width = Math.round(boardW * res); boardCanvas.height = Math.round(boardH * res);
+  const bctx = boardCanvas.getContext('2d');
+  bctx.imageSmoothingQuality = 'high';
+  bctx.drawImage(img, 0, 0, boardCanvas.width, boardCanvas.height);
+
+  // Shared edges so neighbours fit exactly.
+  const rnd = () => (Math.random() < 0.5 ? -1 : 1);
+  const hEdges = [], vEdges = [];
+  for (let r = 0; r <= rows; r++) {
+    hEdges[r] = [];
+    for (let c = 0; c < cols; c++)
+      hEdges[r][c] = makeEdge(c * pw, r * ph, (c + 1) * pw, r * ph, 0, 1, (r === 0 || r === rows) ? 0 : rnd(), tabSize);
+  }
+  for (let r = 0; r < rows; r++) {
+    vEdges[r] = [];
+    for (let c = 0; c <= cols; c++)
+      vEdges[r][c] = makeEdge(c * pw, r * ph, c * pw, (r + 1) * ph, 1, 0, (c === 0 || c === cols) ? 0 : rnd(), tabSize);
+  }
+
+  pieces = []; cells = []; groups = [];
+  const emb = Math.max(0.8, tabSize * 0.025);
+  for (let r = 0; r < rows; r++) {
+    cells[r] = [];
+    for (let c = 0; c < cols; c++) {
+      const ox = c * pw - pad, oy = r * ph - pad;
+      const path = buildPath([
+        hEdges[r][c], vEdges[r][c + 1],
+        hEdges[r + 1][c].slice().reverse(), vEdges[r][c].slice().reverse()
+      ], ox, oy);
+
+      const bmp = document.createElement('canvas');
+      bmp.width = Math.ceil(bw * res); bmp.height = Math.ceil(bh * res);
+      const g = bmp.getContext('2d');
+      g.scale(res, res);
+      g.save();
+      g.clip(path);
+      blitClipped(g, boardCanvas, ox * res, oy * res, bw * res, bh * res, 0, 0, bw, bh);
+      g.lineWidth = emb * 2;                       // bevel: light top-left, dark bottom-right
+      g.translate(emb, emb); g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke(path);
+      g.translate(-2 * emb, -2 * emb); g.strokeStyle = 'rgba(0,0,0,.35)'; g.stroke(path);
+      g.restore();
+      g.lineWidth = Math.max(0.5, tabSize * 0.012); g.strokeStyle = 'rgba(0,0,0,.45)'; g.stroke(path);
+
+      const piece = { r, c, x: 0, y: 0, cx: ox, cy: oy, path, bmp, group: null };
+      const grp = { pieces: [piece], locked: false };
+      piece.group = grp;
+      pieces.push(piece); groups.push(grp); cells[r][c] = piece;
+    }
+  }
+
+  scatter();
+  $('setup').style.display = 'none';
+  ['hud'].forEach(id => $(id).style.display = 'flex');
+  $('hint').style.display = 'block';
+  solved = false;
+  startTime = Date.now();
+  clearInterval(timerId);
+  timerId = setInterval(updateStats, 1000);
+  resize();
+  fitView();
+  updateStats();
+  keepScreenOn();
+  if (!history.state || !history.state.puzzle) history.pushState({ puzzle: true }, '');
+}
+
+// Copy a source rectangle that may hang off the image edge.
+function blitClipped(g, src, sx, sy, sw, sh, dx, dy, dw, dh) {
+  const k = dw / sw;
+  const x0 = Math.max(0, sx), y0 = Math.max(0, sy);
+  const x1 = Math.min(src.width, sx + sw), y1 = Math.min(src.height, sy + sh);
+  if (x1 <= x0 || y1 <= y0) return;
+  g.drawImage(src, x0, y0, x1 - x0, y1 - y0, dx + (x0 - sx) * k, dy + (y0 - sy) * k, (x1 - x0) * k, (y1 - y0) * k);
+}
+
+// Lay pieces out in a tidy ring of slots around the board, in random order.
+function scatter() {
+  const sx = pw * 1.45, sy = ph * 1.45;
+  const gap = pad + Math.min(pw, ph) * 0.4;
+  const bcx = boardW / 2, bcy = boardH / 2;
+  const wide = Math.max(1, innerWidth / Math.max(1, innerHeight)) / Math.max(1, boardW / boardH);
+  let slots = [];
+  for (let R = 4; slots.length < pieces.length; R += 4) {
+    slots = [];
+    const iMax = Math.ceil(boardW / sx / 2) + R, jMax = Math.ceil(boardH / sy / 2) + R;
+    for (let i = -iMax; i <= iMax; i++) for (let j = -jMax; j <= jMax; j++) {
+      const x = bcx + i * sx, y = bcy + j * sy;
+      const ox = Math.abs(x - bcx) - boardW / 2 - bw / 2 - gap;
+      const oy = Math.abs(y - bcy) - boardH / 2 - bh / 2 - gap;
+      if (ox < 0 && oy < 0) continue; // overlaps the board
+      slots.push({ x, y, d: Math.max(ox / Math.max(1, wide), oy) });
+    }
+  }
+  slots.sort((a, b) => a.d - b.d);
+  slots.length = pieces.length;
+  shuffle(slots);
+  pieces.forEach((p, i) => {
+    p.x = slots[i].x - bw / 2 + (Math.random() - 0.5) * pw * 0.12;
+    p.y = slots[i].y - bh / 2 + (Math.random() - 0.5) * ph * 0.12;
+  });
+  shuffle(groups);
+}
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+/* =====================================================================
+   RENDERING
+   ===================================================================== */
+let dpr = 1, drawQueued = false, drag = null;
+
+function resize() {
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+  cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
+  requestDraw();
+}
+window.addEventListener('resize', resize);
+
+function requestDraw() {
+  if (!drawQueued) { drawQueued = true; requestAnimationFrame(draw); }
+}
+
+function draw() {
+  drawQueued = false;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = tableColor;
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!pieces.length) return;
+  ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * panX, dpr * panY);
+
+  // Board (shade + outline adapt so they show on both light and dark backgrounds)
+  const light = isLight(tableColor);
+  ctx.fillStyle = light ? 'rgba(0,0,0,.10)' : 'rgba(0,0,0,.28)';
+  ctx.fillRect(0, 0, boardW, boardH);
+  if (ghost) { ctx.globalAlpha = 0.22; ctx.drawImage(boardCanvas, 0, 0, boardW, boardH); ctx.globalAlpha = 1; }
+  ctx.strokeStyle = light ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.35)'; ctx.lineWidth = 2 / zoom;
+  ctx.strokeRect(0, 0, boardW, boardH);
+
+  // Pieces (only those on screen)
+  const vx0 = -panX / zoom, vy0 = -panY / zoom;
+  const vx1 = vx0 + innerWidth / zoom, vy1 = vy0 + innerHeight / zoom;
+  for (const g of groups) {
+    const lifted = drag && drag.group === g && g.pieces.length < 200;
+    if (lifted) { ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 14 * dpr; ctx.shadowOffsetX = ctx.shadowOffsetY = 5 * dpr; }
+    for (const p of g.pieces) {
+      if (p.x > vx1 || p.y > vy1 || p.x + bw < vx0 || p.y + bh < vy0) continue;
+      ctx.drawImage(p.bmp, p.x, p.y, bw, bh);
+    }
+    if (lifted) { ctx.shadowColor = 'transparent'; ctx.shadowBlur = ctx.shadowOffsetX = ctx.shadowOffsetY = 0; }
+  }
+}
+
+function fitView() {
+  let x0 = 0, y0 = 0, x1 = boardW, y1 = boardH;
+  for (const p of pieces) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + bw); y1 = Math.max(y1, p.y + bh); }
+  const top = $('hud').offsetHeight || 0;
+  const availW = innerWidth - 20, availH = innerHeight - top - 20;
+  zoom = Math.min(availW / (x1 - x0), availH / (y1 - y0));
+  minZoom = zoom * 0.4;
+  maxZoom = Math.max(zoom * 3, 400 / Math.min(pw, ph));
+  panX = (innerWidth - (x1 - x0) * zoom) / 2 - x0 * zoom;
+  panY = top + (availH + 20 - (y1 - y0) * zoom) / 2 - y0 * zoom;
+  requestDraw();
+}
+
+function zoomAt(sx, sy, factor) {
+  const nz = Math.max(minZoom, Math.min(maxZoom, zoom * factor));
+  panX = sx - (sx - panX) * nz / zoom;
+  panY = sy - (sy - panY) * nz / zoom;
+  zoom = nz;
+  requestDraw();
+}
+
+/* =====================================================================
+   INTERACTION
+   ===================================================================== */
+const pointers = new Map();
+let pan = null, pinch = null;
+const toWorld = (sx, sy) => ({ x: (sx - panX) / zoom, y: (sy - panY) / zoom });
+
+function pick(wx, wy) {
+  for (let i = groups.length - 1; i >= 0; i--) {
+    for (const p of groups[i].pieces) {
+      const lx = wx - p.x, ly = wy - p.y;
+      if (lx < 0 || ly < 0 || lx > bw || ly > bh) continue;
+      if (hitCtx.isPointInPath(p.path, lx, ly)) return p;
+    }
+  }
+  return null;
+}
+
+cv.addEventListener('pointerdown', e => {
+  if (!pieces.length) return;
+  cv.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {           // second finger → pinch zoom
+    if (drag) endDrag();
+    pan = null;
+    const [a, b] = [...pointers.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    return;
+  }
+  if (pointers.size > 2) return;
+  const w = toWorld(e.clientX, e.clientY);
+  const hit = pick(w.x, w.y);
+  if (hit && !hit.group.locked && !solved) {
+    drag = { group: hit.group, id: e.pointerId, wx: w.x, wy: w.y };
+    groups.splice(groups.indexOf(hit.group), 1);
+    groups.push(hit.group);
+    cv.style.cursor = 'grabbing';
+  } else {
+    pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }
+  requestDraw();
+});
+
+cv.addEventListener('pointermove', e => {
+  if (!pointers.has(e.pointerId)) {
+    if (pieces.length) { const w = toWorld(e.clientX, e.clientY); const h = pick(w.x, w.y); cv.style.cursor = h && !h.group.locked ? 'grab' : 'default'; }
+    return;
+  }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && pointers.size >= 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    panX += mx - pinch.mx; panY += my - pinch.my;
+    zoomAt(mx, my, d / (pinch.d || d));
+    pinch = { d, mx, my };
+  } else if (drag && drag.id === e.pointerId) {
+    const w = toWorld(e.clientX, e.clientY);
+    moveGroup(drag.group, w.x - drag.wx, w.y - drag.wy);
+    drag.wx = w.x; drag.wy = w.y;
+    requestDraw();
+  } else if (pan && pan.id === e.pointerId) {
+    panX += e.clientX - pan.x; panY += e.clientY - pan.y;
+    pan.x = e.clientX; pan.y = e.clientY;
+    requestDraw();
+  }
+});
+
+function pointerUp(e) {
+  pointers.delete(e.pointerId);
+  if (drag && drag.id === e.pointerId) endDrag();
+  if (pan && pan.id === e.pointerId) pan = null;
+  if (pointers.size < 2) pinch = null;
+  if (pointers.size === 1 && !drag) {  // one finger left after a pinch → continue panning
+    const [[id, p]] = [...pointers.entries()];
+    pan = { id, x: p.x, y: p.y };
+  }
+}
+cv.addEventListener('pointerup', pointerUp);
+cv.addEventListener('pointercancel', pointerUp);
+
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)));
+}, { passive: false });
+
+function moveGroup(g, dx, dy) {
+  for (const p of g.pieces) { p.x += dx; p.y += dy; }
+}
+
+function endDrag() {
+  const g = drag.group;
+  drag = null;
+  cv.style.cursor = 'default';
+  if (snapGroup(g)) playSnap();
+  requestDraw();
+  updateStats();
+  if (groups.length === 1 && !solved) win();
+}
+
+/* =====================================================================
+   SNAPPING & JOINING
+   ===================================================================== */
+const DIRS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+function snapGroup(g) {
+  const tol = Math.min(pw, ph) * 0.25;
+  let snapped = false, changed = true;
+  while (changed) {
+    changed = false;
+    // Snap onto the board if any piece is close to its true home.
+    if (!g.locked) {
+      for (const p of g.pieces) {
+        if (Math.abs(p.x - p.cx) < tol && Math.abs(p.y - p.cy) < tol) {
+          moveGroup(g, p.cx - p.x, p.cy - p.y);
+          g.locked = true;
+          groups.splice(groups.indexOf(g), 1);
+          groups.unshift(g);
+          snapped = changed = true;
+          break;
+        }
+      }
+    }
+    // Join with any neighbouring piece that lines up.
+    outer:
+    for (const p of g.pieces) {
+      for (const [dr, dc] of DIRS) {
+        const n = cells[p.r + dr]?.[p.c + dc];
+        if (!n || n.group === g) continue;
+        const ex = p.x + dc * pw, ey = p.y + dr * ph; // where n should be
+        if (Math.abs(n.x - ex) < tol && Math.abs(n.y - ey) < tol) {
+          g = mergeGroups(g, n.group, n.x - ex, n.y - ey);
+          snapped = changed = true;
+          break outer;
+        }
+      }
+    }
+  }
+  return snapped;
+}
+
+// Merge moving group `a` into group `b`. (dx,dy) is how far `a` must move to line up.
+function mergeGroups(a, b, dx, dy) {
+  if (a.locked && !b.locked) { moveGroup(b, -dx, -dy); [a, b] = [b, a]; }
+  else moveGroup(a, dx, dy);
+  // now `a` joins `b`
+  for (const p of a.pieces) { p.group = b; b.pieces.push(p); }
+  b.locked = b.locked || a.locked;
+  groups.splice(groups.indexOf(a), 1);
+  groups.splice(groups.indexOf(b), 1);
+  if (b.locked) groups.unshift(b); else groups.push(b);
+  return b;
+}
+
+/* =====================================================================
+   HUD, SOUND, WIN
+   ===================================================================== */
+const fmtTime = ms => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); };
+
+function updateStats() {
+  if (!pieces.length) return;
+  const n = pieces.length;
+  const pct = Math.round((n - groups.length) / (n - 1) * 100);
+  if (!solved) $('stats').textContent = `${n} pieces · ${pct}% done · ⏱ ${fmtTime(Date.now() - startTime)}`;
+}
+
+let actx = null;
+function playSnap() {
+  if (!sound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(950, t); o.frequency.exponentialRampToValueAtTime(500, t + 0.06);
+    g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.1);
+  } catch (_) { /* audio not available */ }
+}
+
+function win() {
+  solved = true;
+  clearInterval(timerId);
+  const t = fmtTime(Date.now() - startTime);
+  $('stats').textContent = `${pieces.length} pieces · Solved in ${t} 🎉`;
+  $('winText').textContent = `You finished all ${pieces.length} pieces in ${t}.`;
+  $('win').style.display = 'flex';
+  fitView();
+}
+
+function backToSetup() {
+  clearInterval(timerId);
+  releaseScreen();
+  if (history.state && history.state.puzzle) { ignorePop = true; history.back(); }
+  pieces = []; groups = []; cells = []; drag = null; solved = false;
+  $('win').style.display = 'none';
+  $('hud').style.display = 'none';
+  $('hint').style.display = 'none';
+  $('preview').style.display = 'none';
+  $('bPreview').classList.remove('on');
+  $('bgMenu').style.display = 'none';
+  $('bBg').classList.remove('on');
+  $('setup').style.display = 'flex';
+  requestDraw();
+}
+
+$('bNew').onclick = () => { if (solved || confirm('Leave this puzzle and start a new one?')) backToSetup(); };
+$('bRestart').onclick = () => { if (confirm('Re-shuffle all pieces and start over?')) { $('win').style.display = 'none'; startPuzzle(); } };
+$('bFit').onclick = fitView;
+$('bGhost').onclick = e => { ghost = !ghost; e.currentTarget.classList.toggle('on', ghost); requestDraw(); };
+$('bPreview').onclick = e => { const on = $('preview').style.display !== 'block'; $('preview').style.display = on ? 'block' : 'none'; e.currentTarget.classList.toggle('on', on); };
+$('bSound').onclick = e => { sound = !sound; e.currentTarget.classList.toggle('on', sound); };
+$('wNew').onclick = backToSetup;
+$('wClose').onclick = () => { $('win').style.display = 'none'; };
+
+/* =====================================================================
+   BACKGROUND COLOUR (remembered between visits)
+   ===================================================================== */
+const BG_PRESETS = [
+  ['#1f2d26', 'Felt green'], ['#22252b', 'Charcoal'], ['#000000', 'Black'], ['#1c2747', 'Navy'], ['#4a1f2e', 'Wine'],
+  ['#6b4a2f', 'Wood'], ['#7a7f87', 'Grey'], ['#d9dcdf', 'Light grey'], ['#f4efe4', 'Cream'], ['#ffffff', 'White']
+];
+let tableColor = '#1f2d26';
+try { const saved = localStorage.getItem('puzzler-bg'); if (/^#[0-9a-f]{6}$/i.test(saved || '')) tableColor = saved; } catch (_) {}
+
+function isLight(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 150;
+}
+
+function setTableColor(hex) {
+  tableColor = hex;
+  try { localStorage.setItem('puzzler-bg', hex); } catch (_) {}
+  document.body.style.background = hex;
+  $('hint').style.color = isLight(hex) ? 'rgba(0,0,0,.5)' : 'rgba(255,255,255,.55)';
+  $('bgPick').value = hex;
+  [...$('swatches').children].forEach(b => b.classList.toggle('on', b.dataset.c === hex));
+  requestDraw();
+}
+
+BG_PRESETS.forEach(([c, name]) => {
+  const b = document.createElement('button');
+  b.style.background = c; b.title = name; b.dataset.c = c;
+  b.onclick = () => setTableColor(c);
+  $('swatches').appendChild(b);
+});
+$('bgPick').oninput = e => setTableColor(e.target.value);
+$('bBg').onclick = e => {
+  const m = $('bgMenu'), open = m.style.display !== 'block';
+  m.style.display = open ? 'block' : 'none';
+  e.currentTarget.classList.toggle('on', open);
+  if (open) {
+    const r = e.currentTarget.getBoundingClientRect();
+    m.style.top = (r.bottom + 6) + 'px';
+    m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+  }
+};
+document.addEventListener('pointerdown', e => {   // tap elsewhere closes the menu
+  if ($('bgMenu').style.display === 'block' && !$('bgMenu').contains(e.target) && e.target !== $('bBg')) {
+    $('bgMenu').style.display = 'none'; $('bBg').classList.remove('on');
+  }
+});
+setTableColor(tableColor);
+
+/* =====================================================================
+   PHONE APP SUPPORT
+   ===================================================================== */
+// Android back button: ask before throwing away a puzzle in progress.
+let ignorePop = false;
+window.addEventListener('popstate', () => {
+  if (ignorePop) { ignorePop = false; return; }
+  if (!pieces.length) return;
+  if (solved || confirm('Leave this puzzle? Your progress will be lost.')) backToSetup();
+  else history.pushState({ puzzle: true }, '');
+});
+
+// Keep the screen from dimming while a puzzle is open.
+let wakeLock = null;
+async function keepScreenOn() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } }
+  catch (_) { /* not supported or refused — harmless */ }
+}
+function releaseScreen() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && pieces.length && !solved) keepScreenOn();
+});
+
+// Offline helper (only works when served from a website, not when opened as a file).
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+resize();
+</script>
+</body>
+</html>
