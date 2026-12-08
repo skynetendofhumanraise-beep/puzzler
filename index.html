@@ -684,7 +684,14 @@ function mergeGroups(a, b, dx, dy) {
 const fmtTime = ms => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); };
 
-const pctDone = () => Math.round((pieces.length - groups.length) / (pieces.length - 1) * 100);
+// A piece counts as done once it's locked into its spot on the board OR joined to a correct neighbour.
+// Shows 100% only when truly solved (two finished halves that aren't joined yet stay at 99%).
+function pctDone() {
+  if (solved) return 100;
+  let done = 0;
+  for (const g of groups) if (g.locked || g.pieces.length > 1) done += g.pieces.length;
+  return Math.min(99, Math.floor(done / pieces.length * 100));
+}
 
 function updateStats() {
   if (!pieces.length) return;
