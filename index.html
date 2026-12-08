@@ -59,6 +59,20 @@
     border:3px solid #fff; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.5); }
   #hint { position:fixed; left:12px; bottom:10px; z-index:4; display:none; color:rgba(255,255,255,.55); font-size:13px; }
 
+  /* ---------- Saved puzzles list ---------- */
+  #saved .label:first-child { margin-top:0; }
+  #savedCount { font-weight:400; color:var(--muted); }
+  #savedList { display:flex; flex-direction:column; gap:8px; max-height:300px; overflow:auto; }
+  .srow { display:flex; align-items:center; gap:12px; padding:8px; border:1px solid #e5e7eb; border-radius:12px; cursor:pointer; }
+  .srow:hover { border-color:var(--accent); }
+  .srow img { width:64px; height:64px; object-fit:cover; border-radius:8px; flex:none; background:#eee; }
+  .srow .meta { flex:1; min-width:0; font-size:14px; line-height:1.4; }
+  .srow .meta b { font-size:15px; }
+  .srow .meta small { color:var(--muted); }
+  .srow .done { color:#16a34a; font-weight:600; }
+  .srow .del { flex:none; border:0; background:none; font-size:20px; cursor:pointer; padding:8px; border-radius:8px; }
+  .srow .del:hover { background:#fee2e2; }
+
   /* ---------- Background colour menu ---------- */
   #bgMenu { position:fixed; z-index:6; display:none; background:#fff; color:var(--ink); border-radius:12px;
     padding:12px; box-shadow:0 10px 30px rgba(0,0,0,.45); width:228px; }
@@ -101,6 +115,12 @@
     <h1>🧩 Puzzler</h1>
     <p class="sub">Turn any picture into a jigsaw puzzle.</p>
 
+    <div id="saved" hidden>
+      <span class="label">Your puzzles <small id="savedCount"></small></span>
+      <div id="savedList"></div>
+      <span class="label">Start a new puzzle</span>
+    </div>
+
     <div id="drop" tabindex="0">
       <span><b>Tap or click to choose a picture</b><br>or drag &amp; drop / paste one here</span>
     </div>
@@ -119,7 +139,7 @@
 </div>
 
 <div id="hud">
-  <button id="bNew" title="Pick a new picture">New</button>
+  <button id="bNew" title="Your saved puzzles, or start a new one">My puzzles</button>
   <button id="bRestart" title="Re-shuffle this puzzle">Restart</button>
   <button id="bFit" title="Zoom to see everything">Fit view</button>
   <button id="bGhost" title="Show a faint image on the board">Ghost</button>
@@ -141,7 +161,7 @@
 <div class="overlay" id="win"><div class="card">
   <h1>🎉 Solved!</h1>
   <p class="sub" id="winText"></p>
-  <button id="wNew">New puzzle</button><button id="wClose" class="ghost">Admire it</button>
+  <button id="wNew">My puzzles</button><button id="wClose" class="ghost">Admire it</button>
 </div></div>
 
 <script>
@@ -152,7 +172,9 @@ const MIN_PIECES = 8, MAX_PIECES = 1000;
 /* =====================================================================
    SETUP SCREEN
    ===================================================================== */
-let img = null, imgURL = null, target = 100, grid = null;
+let img = null, imgURL = null;                       // picture of the puzzle being played
+let pickImg = null, pickURL = null, pickBlob = null; // picture chosen on the setup screen
+let target = 100, grid = null;
 
 // Slider uses a log scale so small and large counts are both easy to pick.
 const sliderToCount = v => Math.round(MIN_PIECES * Math.pow(MAX_PIECES / MIN_PIECES, v / 1000));
@@ -184,14 +206,22 @@ function setTarget(n) {
 }
 
 function updateInfo() {
-  const aspect = img ? img.naturalWidth / img.naturalHeight : 1;
+  const aspect = pickImg ? pickImg.naturalWidth / pickImg.naturalHeight : 1;
   grid = bestGrid(target, aspect);
   const total = grid.cols * grid.rows;
   $('info').textContent = `${grid.cols} × ${grid.rows} grid = ${total} pieces` +
     (total !== target ? ` (closest fit for this picture's shape)` : '') +
-    (img ? '' : ' · final grid adjusts to your picture');
-  $('start').disabled = !img;
-  $('start').textContent = img ? `Make my ${total}-piece puzzle` : 'Choose a picture first';
+    (pickImg ? '' : ' · final grid adjusts to your picture');
+  $('start').disabled = !pickImg;
+  $('start').textContent = pickImg ? `Make my ${total}-piece puzzle` : 'Choose a picture first';
+}
+
+function resetPicker() {
+  pickImg = pickURL = pickBlob = null;
+  $('drop').style.backgroundImage = '';
+  $('drop').classList.remove('has');
+  $('file').value = '';
+  updateInfo();
 }
 
 function loadFile(file) {
@@ -199,11 +229,10 @@ function loadFile(file) {
   const url = URL.createObjectURL(file);
   const im = new Image();
   im.onload = () => {
-    if (imgURL) URL.revokeObjectURL(imgURL);
-    img = im; imgURL = url;
+    if (pickURL) URL.revokeObjectURL(pickURL);
+    pickImg = im; pickURL = url; pickBlob = file;
     $('drop').style.backgroundImage = `url("${url}")`;
     $('drop').classList.add('has');
-    $('preview').src = url;
     updateInfo();
   };
   im.onerror = () => { URL.revokeObjectURL(url); alert("Sorry, that picture couldn't be opened."); };
@@ -229,7 +258,7 @@ window.addEventListener('paste', e => {
   const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
   if (item) loadFile(item.getAsFile());
 });
-$('start').onclick = () => startPuzzle();
+$('start').onclick = () => newPuzzle();
 setTarget(100);
 
 /* =====================================================================
@@ -240,7 +269,21 @@ const hitCtx = document.createElement('canvas').getContext('2d');
 let pieces = [], cells = [], groups = [];
 let cols, rows, boardW, boardH, pw, ph, pad, bw, bh, boardCanvas;
 let zoom = 1, panX = 0, panY = 0, minZoom = 0.05, maxZoom = 8;
-let ghost = false, sound = true, startTime = 0, solved = false, timerId = null;
+let ghost = false, sound = true, solved = false, timerId = null;
+let currentRec = null;                      // saved-puzzle record being played
+let elapsedBefore = 0, sessionStart = null; // play time (pauses while app is in background)
+const elapsed = () => elapsedBefore + (sessionStart ? Date.now() - sessionStart : 0);
+
+// Seeded random numbers, so a saved puzzle is cut into exactly the same shapes when reopened.
+let rand = Math.random;
+function seededRandom(seed) {
+  return () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 // Classic tab outline as cubic-bezier points (u along edge 0..1, v sideways).
 const TAB = [[0,0],[.35,0],[.45,.03],[.40,.10],[.33,.20],[.38,.30],[.50,.30],
@@ -249,9 +292,9 @@ const TAB = [[0,0],[.35,0],[.45,.03],[.40,.10],[.33,.20],[.38,.30],[.50,.30],
 // Build one shared edge (absolute board coords). s = 0 flat, ±1 tab side.
 function makeEdge(ax, ay, bx, by, nx, ny, s, tabSize) {
   if (!s) return [[ax, ay], [ax, ay], [bx, by], [bx, by]];
-  const shift = (Math.random() - 0.5) * 0.10;
-  const width = 0.9 + Math.random() * 0.2;
-  const height = (0.85 + Math.random() * 0.25) * s * tabSize;
+  const shift = (rand() - 0.5) * 0.10;
+  const width = 0.9 + rand() * 0.2;
+  const height = (0.85 + rand() * 0.25) * s * tabSize;
   return TAB.map(([u, v], i) => {
     const uu = (i === 0 || i === TAB.length - 1) ? u : 0.5 + (u - 0.5) * width + shift;
     return [ax + (bx - ax) * uu + nx * v * height, ay + (by - ay) * uu + ny * v * height];
@@ -268,18 +311,24 @@ function buildPath(edgeList, ox, oy) {
   return path;
 }
 
-function startPuzzle() {
+// Show "Cutting pieces…", then build. `state` = saved piece positions (or null for a fresh shuffle).
+function openPuzzle(rec, image, state) {
   $('busy').style.display = 'flex';
-  setTimeout(() => { // let the "Cutting pieces…" message paint first
-    try { buildPuzzle(); }
-    catch (err) { console.error(err); alert('Something went wrong building the puzzle. Try fewer pieces or a smaller picture.'); }
+  return new Promise(resolve => setTimeout(() => { // let the message paint first
+    let ok = true;
+    try { buildPuzzle(rec, image, state); }
+    catch (err) { ok = false; console.error(err); alert('Something went wrong building the puzzle. Try fewer pieces or a smaller picture.'); }
     $('busy').style.display = 'none';
-  }, 30);
+    resolve(ok);
+  }, 30));
 }
 
-function buildPuzzle() {
-  cols = grid.cols; rows = grid.rows;
-  const aspect = img.naturalWidth / img.naturalHeight;
+function buildPuzzle(rec, image, state) {
+  img = image;
+  currentRec = rec;
+  cols = rec.cols; rows = rec.rows;
+  const aspect = rec.aspect;
+  rand = seededRandom(rec.seed);
   if (aspect >= 1) { boardW = Math.max(1000, cols * 56); boardH = boardW / aspect; }
   else { boardH = Math.max(1000, rows * 56); boardW = boardH * aspect; }
   pw = boardW / cols; ph = boardH / rows;
@@ -299,7 +348,7 @@ function buildPuzzle() {
   bctx.drawImage(img, 0, 0, boardCanvas.width, boardCanvas.height);
 
   // Shared edges so neighbours fit exactly.
-  const rnd = () => (Math.random() < 0.5 ? -1 : 1);
+  const rnd = () => (rand() < 0.5 ? -1 : 1);
   const hEdges = [], vEdges = [];
   for (let r = 0; r <= rows; r++) {
     hEdges[r] = [];
@@ -336,19 +385,26 @@ function buildPuzzle() {
       g.restore();
       g.lineWidth = Math.max(0.5, tabSize * 0.012); g.strokeStyle = 'rgba(0,0,0,.45)'; g.stroke(path);
 
-      const piece = { r, c, x: 0, y: 0, cx: ox, cy: oy, path, bmp, group: null };
+      const piece = { idx: pieces.length, r, c, x: 0, y: 0, cx: ox, cy: oy, path, bmp, group: null };
       const grp = { pieces: [piece], locked: false };
       piece.group = grp;
       pieces.push(piece); groups.push(grp); cells[r][c] = piece;
     }
   }
+  rand = Math.random;
 
-  scatter();
+  if (!(state && applyState(state))) {      // fresh start (or unreadable save) → shuffle
+    scatter();
+    rec.elapsed = 0; rec.solved = false;
+  }
+  $('preview').src = imgURL;
   $('setup').style.display = 'none';
-  ['hud'].forEach(id => $(id).style.display = 'flex');
+  $('win').style.display = 'none';
+  $('hud').style.display = 'flex';
   $('hint').style.display = 'block';
-  solved = false;
-  startTime = Date.now();
+  solved = !!rec.solved;
+  elapsedBefore = rec.elapsed || 0;
+  sessionStart = solved ? null : Date.now();
   clearInterval(timerId);
   timerId = setInterval(updateStats, 1000);
   resize();
@@ -565,6 +621,7 @@ function endDrag() {
   requestDraw();
   updateStats();
   if (groups.length === 1 && !solved) win();
+  else scheduleSave();
 }
 
 /* =====================================================================
@@ -627,11 +684,13 @@ function mergeGroups(a, b, dx, dy) {
 const fmtTime = ms => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); };
 
+const pctDone = () => Math.round((pieces.length - groups.length) / (pieces.length - 1) * 100);
+
 function updateStats() {
   if (!pieces.length) return;
-  const n = pieces.length;
-  const pct = Math.round((n - groups.length) / (n - 1) * 100);
-  if (!solved) $('stats').textContent = `${n} pieces · ${pct}% done · ⏱ ${fmtTime(Date.now() - startTime)}`;
+  $('stats').textContent = solved
+    ? `${pieces.length} pieces · Solved in ${fmtTime(elapsed())} 🎉`
+    : `${pieces.length} pieces · ${pctDone()}% done · ⏱ ${fmtTime(elapsed())}`;
 }
 
 let actx = null;
@@ -647,20 +706,26 @@ function playSnap() {
 }
 
 function win() {
+  elapsedBefore = elapsed(); sessionStart = null;
   solved = true;
   clearInterval(timerId);
-  const t = fmtTime(Date.now() - startTime);
-  $('stats').textContent = `${pieces.length} pieces · Solved in ${t} 🎉`;
-  $('winText').textContent = `You finished all ${pieces.length} pieces in ${t}.`;
+  updateStats();
+  $('winText').textContent = `You finished all ${pieces.length} pieces in ${fmtTime(elapsedBefore)}.`;
   $('win').style.display = 'flex';
   fitView();
+  saveNow();
 }
 
 function backToSetup() {
+  const saving = saveNow();                  // takes its snapshot before pieces are cleared below
   clearInterval(timerId);
   releaseScreen();
   if (history.state && history.state.puzzle) { ignorePop = true; history.back(); }
   pieces = []; groups = []; cells = []; drag = null; solved = false;
+  currentRec = null; sessionStart = null;
+  if (imgURL) { URL.revokeObjectURL(imgURL); imgURL = null; }
+  img = null; boardCanvas = null;
+  saving.then(renderSaved);
   $('win').style.display = 'none';
   $('hud').style.display = 'none';
   $('hint').style.display = 'none';
@@ -672,14 +737,212 @@ function backToSetup() {
   requestDraw();
 }
 
-$('bNew').onclick = () => { if (solved || confirm('Leave this puzzle and start a new one?')) backToSetup(); };
-$('bRestart').onclick = () => { if (confirm('Re-shuffle all pieces and start over?')) { $('win').style.display = 'none'; startPuzzle(); } };
+$('bNew').onclick = backToSetup;            // progress is saved automatically
+$('bRestart').onclick = async () => {
+  if (!currentRec || !confirm('Re-shuffle all pieces and start this puzzle over? Its saved progress will be reset.')) return;
+  if (await openPuzzle(currentRec, img, null)) saveNow();
+};
 $('bFit').onclick = fitView;
 $('bGhost').onclick = e => { ghost = !ghost; e.currentTarget.classList.toggle('on', ghost); requestDraw(); };
 $('bPreview').onclick = e => { const on = $('preview').style.display !== 'block'; $('preview').style.display = on ? 'block' : 'none'; e.currentTarget.classList.toggle('on', on); };
 $('bSound').onclick = e => { sound = !sound; e.currentTarget.classList.toggle('on', sound); };
 $('wNew').onclick = backToSetup;
 $('wClose').onclick = () => { $('win').style.display = 'none'; };
+
+/* =====================================================================
+   SAVED PUZZLES (up to 10, stored on this device in IndexedDB)
+   ===================================================================== */
+const MAX_SAVES = 10;
+let dbPromise = null;
+function openDB() {
+  return dbPromise = dbPromise || new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('IndexedDB not available'));
+    const req = indexedDB.open('puzzler', 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('puzzles', { keyPath: 'id' }); // progress + thumbnail
+      req.result.createObjectStore('images');                     // full picture, keyed by puzzle id
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function dbRun(stores, mode, fn) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(stores, mode);
+    let result;
+    const req = fn(tx);
+    if (req) req.onsuccess = () => { result = req.result; };
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('Storage transaction failed'));
+  });
+}
+const dbAll = () => dbRun('puzzles', 'readonly', tx => tx.objectStore('puzzles').getAll());
+const dbGet = (store, key) => dbRun(store, 'readonly', tx => tx.objectStore(store).get(key));
+const dbPut = (store, value, key) => dbRun(store, 'readwrite', tx => { const s = tx.objectStore(store); key === undefined ? s.put(value) : s.put(value, key); });
+const dbDelete = id => dbRun(['puzzles', 'images'], 'readwrite', tx => { tx.objectStore('puzzles').delete(id); tx.objectStore('images').delete(id); });
+
+// Piece positions + which pieces are joined, in a compact form.
+function snapshot() {
+  return {
+    pos: pieces.map(p => [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]),
+    groups: groups.map(g => ({ l: g.locked ? 1 : 0, p: g.pieces.map(p => p.idx) }))
+  };
+}
+function applyState(st) {
+  try {
+    if (!st || !Array.isArray(st.pos) || st.pos.length !== pieces.length) return false;
+    const seen = new Set();
+    for (const g of st.groups) for (const i of g.p) { if (!pieces[i] || seen.has(i)) return false; seen.add(i); }
+    if (seen.size !== pieces.length) return false;
+    pieces.forEach((p, i) => { p.x = +st.pos[i][0] || 0; p.y = +st.pos[i][1] || 0; });
+    groups = st.groups.map(gs => {
+      const g = { pieces: gs.p.map(i => pieces[i]), locked: !!gs.l };
+      g.pieces.forEach(p => { p.group = g; });
+      return g;
+    });
+    return true;
+  } catch (_) { return false; }
+}
+
+let saveTimer = null, saveWarned = false;
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); }
+function saveNow() {
+  clearTimeout(saveTimer);
+  const rec = currentRec;
+  if (!rec || rec.noSave || !pieces.length) return Promise.resolve();
+  Object.assign(rec, { updated: Date.now(), state: snapshot(), elapsed: elapsed(), solved, pct: pctDone() });
+  return dbPut('puzzles', rec).catch(warnSaveFailed);
+}
+function warnSaveFailed(err) {
+  console.error(err);
+  if (saveWarned) return;
+  saveWarned = true;
+  alert("Heads up: your progress couldn't be saved. Your device may be low on storage, or saving is blocked (e.g. private browsing).");
+}
+
+function blobToImage(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image could not be read')); };
+    im.src = url;
+  });
+}
+function canvasBlob(image, maxSide, quality) {
+  const k = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(image.naturalWidth * k)); c.height = Math.max(1, Math.round(image.naturalHeight * k));
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // JPEG has no transparency
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(image, 0, 0, c.width, c.height);
+  return new Promise(resolve => c.toBlob(resolve, 'image/jpeg', quality));
+}
+
+async function newPuzzle() {
+  if (!pickImg) return;
+  $('start').disabled = true;
+  try {
+    // Make room if all 10 slots are used.
+    const list = await dbAll().catch(() => null);
+    if (list && list.length >= MAX_SAVES) {
+      const oldest = list.sort((a, b) => a.updated - b.updated)[0];
+      const ok = confirm(`You already have ${MAX_SAVES} saved puzzles (the most allowed).\n\n` +
+        `Delete the one you played longest ago (${oldest.pieces} pieces, ${oldest.solved ? 'solved' : oldest.pct + '% done'}, ` +
+        `last played ${new Date(oldest.updated).toLocaleDateString()}) to make room?\n\n` +
+        `Or press Cancel and delete a different one from "Your puzzles".`);
+      if (!ok) return;
+      await dbDelete(oldest.id);
+    }
+
+    const im = pickImg, url = pickURL;
+    let blob = pickBlob;
+    if (blob.size > 6e6 || im.naturalWidth * im.naturalHeight > 16e6) blob = await canvasBlob(im, 4000, 0.9) || blob; // keep storage modest
+    const rec = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+      created: Date.now(), updated: Date.now(),
+      cols: grid.cols, rows: grid.rows, pieces: grid.cols * grid.rows,
+      aspect: im.naturalWidth / im.naturalHeight,
+      seed: Math.floor(Math.random() * 4294967296),
+      pct: 0, elapsed: 0, solved: false, state: null,
+      thumb: await canvasBlob(im, 200, 0.8)
+    };
+    try {
+      await dbPut('images', blob, rec.id);
+      await dbPut('puzzles', rec);
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    } catch (err) { rec.noSave = true; warnSaveFailed(err); }
+
+    if (imgURL) URL.revokeObjectURL(imgURL);
+    imgURL = url;
+    pickURL = null;          // ownership of the picture moves to the puzzle
+    resetPicker();
+    if (await openPuzzle(rec, im, null)) saveNow();
+  } finally {
+    updateInfo();
+  }
+}
+
+async function resumePuzzle(id) {
+  try {
+    const [rec, blob] = await Promise.all([dbGet('puzzles', id), dbGet('images', id)]);
+    if (!rec || !blob) throw new Error('Saved puzzle is incomplete');
+    const im = await blobToImage(blob);
+    if (imgURL) URL.revokeObjectURL(imgURL);
+    imgURL = im.src;
+    await openPuzzle(rec, im, rec.state);
+  } catch (err) {
+    console.error(err);
+    alert("Sorry, that saved puzzle couldn't be opened. You may want to delete it.");
+  }
+}
+
+let thumbURLs = [];
+async function renderSaved() {
+  let list = [];
+  try { list = await dbAll(); } catch (_) { /* storage unavailable → just hide the list */ }
+  list.sort((a, b) => b.updated - a.updated);
+  thumbURLs.forEach(u => URL.revokeObjectURL(u));
+  thumbURLs = [];
+  $('saved').hidden = !list.length;
+  $('savedCount').textContent = `(${list.length} of ${MAX_SAVES})`;
+  const box = $('savedList');
+  box.textContent = '';
+  for (const rec of list) {
+    const row = document.createElement('div');
+    row.className = 'srow';
+    row.title = rec.solved ? 'Look at this finished puzzle' : 'Continue this puzzle';
+
+    const thumb = document.createElement('img');
+    thumb.alt = '';
+    if (rec.thumb instanceof Blob) { const u = URL.createObjectURL(rec.thumb); thumbURLs.push(u); thumb.src = u; }
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const title = document.createElement('b');
+    title.textContent = `${rec.pieces} pieces`;
+    const status = document.createElement('div');
+    if (rec.solved) { const s = document.createElement('span'); s.className = 'done'; s.textContent = 'Solved ✓'; status.append(s, ` · ⏱ ${fmtTime(rec.elapsed || 0)}`); }
+    else status.textContent = `${rec.pct || 0}% done · ⏱ ${fmtTime(rec.elapsed || 0)}`;
+    const when = document.createElement('small');
+    when.textContent = 'Last played ' + new Date(rec.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    meta.append(title, status, when);
+
+    const del = document.createElement('button');
+    del.className = 'del'; del.textContent = '🗑'; del.title = 'Delete this saved puzzle';
+    del.onclick = async e => {
+      e.stopPropagation();
+      if (!confirm(`Delete this ${rec.pieces}-piece puzzle? This can't be undone.`)) return;
+      try { await dbDelete(rec.id); } catch (err) { console.error(err); }
+      renderSaved();
+    };
+
+    row.append(thumb, meta, del);
+    row.onclick = () => resumePuzzle(rec.id);
+    box.appendChild(row);
+  }
+}
 
 /* =====================================================================
    BACKGROUND COLOUR (remembered between visits)
@@ -733,13 +996,11 @@ setTableColor(tableColor);
 /* =====================================================================
    PHONE APP SUPPORT
    ===================================================================== */
-// Android back button: ask before throwing away a puzzle in progress.
+// Android back button: return to "Your puzzles" (progress is saved first).
 let ignorePop = false;
 window.addEventListener('popstate', () => {
   if (ignorePop) { ignorePop = false; return; }
-  if (!pieces.length) return;
-  if (solved || confirm('Leave this puzzle? Your progress will be lost.')) backToSetup();
-  else history.pushState({ puzzle: true }, '');
+  if (pieces.length) backToSetup();
 });
 
 // Keep the screen from dimming while a puzzle is open.
@@ -749,9 +1010,18 @@ async function keepScreenOn() {
   catch (_) { /* not supported or refused — harmless */ }
 }
 function releaseScreen() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+// Leaving the app: pause the clock and save. Coming back: restart the clock.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && pieces.length && !solved) keepScreenOn();
+  if (!pieces.length) return;
+  if (document.visibilityState === 'hidden') {
+    if (sessionStart) { elapsedBefore = elapsed(); sessionStart = null; }
+    saveNow();
+  } else if (!solved) {
+    sessionStart = Date.now();
+    keepScreenOn();
+  }
 });
+window.addEventListener('pagehide', () => { if (pieces.length) saveNow(); });
 
 // Offline helper (only works when served from a website, not when opened as a file).
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
@@ -759,6 +1029,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 }
 
 resize();
+renderSaved();
 </script>
 </body>
 </html>

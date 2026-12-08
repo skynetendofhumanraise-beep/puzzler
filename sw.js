@@ -1,6 +1,6 @@
 // Puzzler offline helper: keeps a copy of the app so it works with no signal.
 // Bump VERSION whenever you upload changed files so phones pick up the update.
-const VERSION = 'puzzler-v1';
+const VERSION = 'puzzler-v2';
 const FILES = [
   './',
   './index.html',
